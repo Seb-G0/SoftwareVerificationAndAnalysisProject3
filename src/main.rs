@@ -180,4 +180,8 @@ impl Solver {
     fn conflict(&mut self, clause: usize) -> bool {
         false
     }
+
+    fn simplify(&mut Vec<isize>) {
+        // TODO: given a clause, remove complementary literals (e.g. 1 and -1) and duplicate literals
+    }
 }
