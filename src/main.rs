@@ -177,8 +177,21 @@ impl Solver {
         true
     }
 
-    fn conflict(&mut self, clause: usize) -> bool {
+    fn conflict(&mut self, clause: usize) -> usize {
         false
+
+        // Plan:
+        // if current decision level is 0, return false
+        // keep a working clause initialized to a copy of the conflict clause.
+        // while more than 1 literal with current decision level, find the most recently
+        // assigned literal (backtrack through assignments) and replace it with all the
+        // literals in its node's clause.
+        // when only one literal left with current decision level:
+        // simplify and append clause to formula.
+        // find 2nd highest decision level in clause and unset all DAG nodes with greater
+        // decision level.
+        // set the one remaining literal of current decision level, reset decision level to
+        // the 2nd highest, and propagate again 
     }
 
     fn simplify(&mut Vec<isize>) {
