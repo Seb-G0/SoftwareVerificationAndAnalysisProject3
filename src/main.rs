@@ -177,7 +177,7 @@ impl Solver {
         true
     }
 
-    fn conflict(&mut self, clause: usize) -> usize {
+    fn conflict(&mut self, clause: usize) -> bool {
         false
 
         // Plan:
