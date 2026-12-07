@@ -64,8 +64,11 @@ impl Solver {
 
         loop {
             self.dlevel += 1;
-            let Some(decision) = self.dag.iter().position(|&node| node.value == None) else {
-                // TODO: sat here, print results
+            let Some(decision) = self.dag.iter().position(|node| node.value == None) else {
+                println!("SAT");
+                for (lit, node) in self.dag.iter().enumerate() {
+                    println!("{}: {}", lit, node.value.unwrap());
+                }
                 return;
             };
             self.dag[decision].value = Some(true);
