@@ -13,7 +13,7 @@ fn main() {
 struct DagNode {
     value: Option<bool>,
     dlevel: usize,
-    clause: isize
+    clause: usize
 }
 
 struct Solver {
@@ -54,7 +54,7 @@ impl Solver {
                 let neg = self.f[idx][0] < 0;
                 self.dag[lit].value = Some(neg);
                 self.dag[lit].dlevel = self.dlevel;
-                self.dag[lit].clause = idx as isize;
+                self.dag[lit].clause = idx;
                 if !self.propagate(idx) {
                     println!("UNSAT");
                     return;
@@ -73,7 +73,7 @@ impl Solver {
             };
             self.dag[decision].value = Some(true);
             self.dag[decision].dlevel = self.dlevel;
-            self.dag[decision].clause = -1;
+            self.dag[decision].clause = usize::MAX;
             self.decisions.push(decision);
 
             if !self.propagate(decision) {
@@ -85,7 +85,46 @@ impl Solver {
 
     // lit is the literal to check, returns false if formula is determined to be unsat
     fn propagate(&mut self, lit: usize) -> bool {
-        // TODO
+        for i in 0..self.watch[lit].len() {
+            let clause = self.watch[lit][i];
+            let idx = self.f[clause].iter().position(|&x| x.unsigned_abs() ==lit).unwrap();
+
+            // look for a replacement
+            let mut replaced = false;
+            for replacement_idx in 2..self.f[clause].len() {
+                if self.dag[self.f[clause][replacement_idx].unsigned_abs() as usize].value != Some(false) {
+                    let tmp = self.f[clause][idx];
+                    self.f[clause][idx] = self.f[clause][replacement_idx];
+                    self.f[clause][replacement_idx] = tmp;
+                    replaced = true;
+                    break;
+                }
+            }
+
+            // just use first two entries in the self.f[clause] to track the two watched literals
+            let other_idx = if idx == 0 {1} else {0};
+            let other = self.f[clause][other_idx].unsigned_abs();
+
+            // if no replacement, case on the other watched literal
+            if !replaced {
+                match self.dag[lit].value {
+                    None => { // implied unit
+                        self.dag[other].value = Some(self.f[clause][other_idx] > 0);
+                        self.dag[other].dlevel = self.dlevel;
+                        self.dag[other].clause = clause;
+                    },
+                    Some(false) => { // conflict
+                        if !self.conflict(clause) { return false; }
+                    }
+                    _ => {} // clause is sat, no action necesssary
+                }
+            }
+        }
+
         true
+    }
+
+    fn conflict(&mut self, clause: usize) -> bool {
+        false
     }
 }
