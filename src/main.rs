@@ -71,7 +71,7 @@ struct Solver {
     f: Vec<Vec<isize>>,
     watch: Vec<Vec<usize>>,
     dag: Vec<DagNode>,
-    decisions: Vec<usize>,
+    assignments: Vec<usize>,
     dlevel: usize,
     nclauses: usize,
     nvars: usize,
@@ -83,7 +83,7 @@ impl Solver {
             f: formula.to_vec(),
             watch: vec![vec![]; nvars+1],
             dag: vec![DagNode::default(); nvars+1],
-            decisions: vec![],
+            assignments: vec![],
             dlevel: 0,
             nclauses: formula.len(),
             nvars: nvars
@@ -106,6 +106,7 @@ impl Solver {
                 self.dag[lit].value = Some(neg);
                 self.dag[lit].dlevel = self.dlevel;
                 self.dag[lit].clause = idx;
+                assignments.push(lit);
                 if !self.propagate(idx) {
                     println!("UNSAT");
                     return;
@@ -125,7 +126,7 @@ impl Solver {
             self.dag[decision].value = Some(true);
             self.dag[decision].dlevel = self.dlevel;
             self.dag[decision].clause = usize::MAX;
-            self.decisions.push(decision);
+            self.assignments.push(decision);
 
             if !self.propagate(decision) {
                 println!("UNSAT");
@@ -163,6 +164,7 @@ impl Solver {
                         self.dag[other].value = Some(self.f[clause][other_idx] > 0);
                         self.dag[other].dlevel = self.dlevel;
                         self.dag[other].clause = clause;
+                        self.assignments.push(other).
                     },
                     Some(false) => { // conflict
                         if !self.conflict(clause) { return false; }
