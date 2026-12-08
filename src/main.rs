@@ -19,6 +19,7 @@ fn main() {
     }
 
     let mut solver = Solver::new(&formula, nvars);
+    solver.solve();
 }
 
 // parses a dimacs cnf string, returns the clauses and the number of variables
@@ -72,6 +73,7 @@ struct Solver {
     watch: Vec<Vec<usize>>,
     dag: Vec<DagNode>,
     assignments: Vec<usize>,
+    qhead: usize,
     dlevel: usize,
     nclauses: usize,
     nvars: usize,
@@ -84,6 +86,7 @@ impl Solver {
             watch: vec![vec![]; nvars+1],
             dag: vec![DagNode::default(); nvars+1],
             assignments: vec![],
+            qhead: 0,
             dlevel: 0,
             nclauses: formula.len(),
             nvars: nvars
@@ -91,130 +94,136 @@ impl Solver {
     }
 
     pub fn solve(&mut self) {
-        // init watchlist
+        // init watchlist, the first two entries of each clause are the watched literals
         for (idx, clause) in self.f.iter().enumerate() {
             if clause.len() <= 1 { continue; }
-            self.watch[clause[0].unsigned_abs() as usize].push(idx);
-            self.watch[clause[1].unsigned_abs() as usize].push(idx);
+            self.watch[clause[0].unsigned_abs()].push(idx);
+            self.watch[clause[1].unsigned_abs()].push(idx);
         }
 
         // handle unit clauses
         for idx in 0..self.f.len() {
             if self.f[idx].len() == 1 {
-                let lit = self.f[idx][0].unsigned_abs();
-                let neg = self.f[idx][0] < 0;
-                self.dag[lit].value = Some(neg);
-                self.dag[lit].dlevel = self.dlevel;
-                self.dag[lit].clause = idx;
-                self.assignments.push(lit);
-                if !self.propagate(idx) {
-                    println!("UNSAT");
-                    return;
+                match self.value(self.f[idx][0]) {
+                    Some(false) => { println!("UNSAT"); return; }
+                    None => self.assign(self.f[idx][0], idx),
+                    _ => {}
                 }
             }
         }
 
         loop {
-            self.dlevel += 1;
-            let Some(decision) = self.dag.iter().position(|node| node.value == None) else {
+            if let Some(clause) = self.propagate() {
+                if self.dlevel == 0 { println!("UNSAT"); return; } // no decision to undo
+                self.conflict(clause);
+                continue;
+            }
+
+            let Some(decision) = (1..=self.nvars).find(|&var| self.dag[var].value == None) else {
                 println!("SAT");
-                for (lit, node) in self.dag.iter().enumerate() {
+                for (lit, node) in self.dag.iter().enumerate().skip(1) {
                     println!("{}: {}", lit, node.value.unwrap());
                 }
                 return;
             };
-            self.dag[decision].value = Some(true);
-            self.dag[decision].dlevel = self.dlevel;
-            self.dag[decision].clause = usize::MAX;
-            self.assignments.push(decision);
-
-            if !self.propagate(decision) {
-                println!("UNSAT");
-                return;
-            }
+            self.dlevel += 1;
+            self.assign(-(decision as isize), usize::MAX);
         }
     }
 
-    // lit is the literal to check, returns false if formula is determined to be unsat
-    fn propagate(&mut self, lit: usize) -> bool {
-        for i in 0..self.watch[lit].len() {
-            let clause = self.watch[lit][i];
-            let idx = self.f[clause].iter().position(|&x| x.unsigned_abs() ==lit).unwrap();
+    // value of a literal under the current assignment, accounts for negation
+    fn value(&self, lit: isize) -> Option<bool> {
+        self.dag[lit.unsigned_abs()].value.map(|v| v == (lit > 0))
+    }
 
-            // look for a replacement
-            let mut replaced = false;
-            for replacement_idx in 2..self.f[clause].len() {
-                if self.dag[self.f[clause][replacement_idx].unsigned_abs() as usize].value != Some(false) {
-                    let tmp = self.f[clause][idx];
-                    self.f[clause][idx] = self.f[clause][replacement_idx];
-                    self.f[clause][replacement_idx] = tmp;
-                    replaced = true;
-                    break;
+    // makes lit true, clause is the reason or usize::MAX for a decision
+    fn assign(&mut self, lit: isize, clause: usize) {
+        let var = lit.unsigned_abs();
+        self.dag[var].value = Some(lit > 0);
+        self.dag[var].dlevel = self.dlevel;
+        self.dag[var].clause = clause;
+        self.assignments.push(var);
+    }
+
+    // propagates every assignment not yet propagated, returns the conflicting clause if any
+    fn propagate(&mut self) -> Option<usize> {
+        while self.qhead < self.assignments.len() {
+            let var = self.assignments[self.qhead];
+            self.qhead += 1;
+
+            let mut i = 0;
+            while i < self.watch[var].len() {
+                let clause = self.watch[var][i];
+                // keep the watched literal of var at index 1
+                if self.f[clause][0].unsigned_abs() == var { self.f[clause].swap(0, 1); }
+                // watched literal is not false or other watched literal is true, nothing to do
+                if self.value(self.f[clause][1]) != Some(false) || self.value(self.f[clause][0]) == Some(true) {
+                    i += 1;
+                    continue;
                 }
-            }
 
-            // just use first two entries in the self.f[clause] to track the two watched literals
-            let other_idx = if idx == 0 {1} else {0};
-            let other = self.f[clause][other_idx].unsigned_abs();
-
-            // if no replacement, case on the other watched literal
-            if !replaced {
-                match self.dag[lit].value {
-                    None => { // implied unit
-                        self.dag[other].value = Some(self.f[clause][other_idx] > 0);
-                        self.dag[other].dlevel = self.dlevel;
-                        self.dag[other].clause = clause;
-                        self.assignments.push(other);
-                    },
-                    Some(false) => { // conflict
-                        if !self.conflict(clause) { return false; }
+                // look for a replacement
+                let mut replaced = false;
+                for replacement_idx in 2..self.f[clause].len() {
+                    if self.value(self.f[clause][replacement_idx]) != Some(false) {
+                        self.f[clause].swap(1, replacement_idx);
+                        self.watch[self.f[clause][1].unsigned_abs()].push(clause);
+                        self.watch[var].swap_remove(i);
+                        replaced = true;
+                        break;
                     }
-                    _ => {} // clause is sat, no action necesssary
                 }
-            }
-        }
+                if replaced { continue; }
 
-        true
-    }
-
-    fn conflict(&mut self, clause: usize) -> bool {
-        if self.dlevel == 0 { return false; } // no decision to undo
-        let mut clause = self.f[clause].clone();
-
-        let mut idx = self.assignments.len() - 1;
-        while clause.iter().filter(|&&x| self.dag[x.unsigned_abs() as usize].dlevel == self.dlevel).count() > 1 {
-            while !clause.contains(&(self.assignments[idx] as isize)) {
-                idx -= 1;
-            }
-
-            let lit = self.assignments[idx];
-            clause.swap_remove(clause.iter().position(|&x| x == lit as isize).unwrap());
-            clause.append(&mut self.f[self.dag[lit].clause]);
-            clause.dedup();
-        }
-
-        let mut i = 0;
-
-        while i < clause.len() {
-            if clause.contains(&(-1 * clause[i])) {
-                clause.swap_remove(clause.iter().position(|&x| x == -1 * clause[i]).unwrap());
-                clause.swap_remove(clause.iter().position(|&x| x == clause[i]).unwrap());
-            } else {
+                // if no replacement, case on the other watched literal
+                match self.value(self.f[clause][0]) {
+                    None => self.assign(self.f[clause][0], clause), // implied unit
+                    _ => return Some(clause) // conflict
+                }
                 i += 1;
             }
         }
+        None
+    }
 
-        clause.sort_by(|a, b| self.dag[b.unsigned_abs() as usize].dlevel.cmp(&self.dag[a.unsigned_abs() as usize].dlevel));
-        self.f.push(clause.clone());
-        let level2 = self.dag[clause[1].unsigned_abs() as usize].dlevel;
-        for mut node in self.dag.iter_mut() {
-            if node.dlevel > level2 {
-                node.value = None;
+    // learns a 1-uip clause from the conflict and backjumps
+    fn conflict(&mut self, clause: usize) {
+        let mut learned = self.f[clause].clone();
+
+        // while more than 1 literal with current decision level, resolve on the most recently assigned one
+        let mut idx = self.assignments.len() - 1;
+        while learned.iter().filter(|&&x| self.dag[x.unsigned_abs()].dlevel == self.dlevel).count() > 1 {
+            while !learned.iter().any(|&x| x.unsigned_abs() == self.assignments[idx]) {
+                idx -= 1;
+            }
+            let var = self.assignments[idx];
+            let reason = self.dag[var].clause;
+            learned.retain(|&x| x.unsigned_abs() != var);
+            for &x in self.f[reason].iter() {
+                if x.unsigned_abs() != var && !learned.contains(&x) { learned.push(x); }
             }
         }
 
-        self.dlevel = level2+1;
-        self.dag[clause[1].unsigned_abs() as usize].value = Some(clause[1] > 0);
-        self.propagate(clause[1].unsigned_abs())
+        // uip literal first, 2nd highest decision level second
+        learned.sort_by(|a, b| self.dag[b.unsigned_abs()].dlevel.cmp(&self.dag[a.unsigned_abs()].dlevel));
+        let level2 = if learned.len() > 1 { self.dag[learned[1].unsigned_abs()].dlevel } else { 0 };
+
+        // unset all assignments with greater decision level
+        while let Some(&var) = self.assignments.last() {
+            if self.dag[var].dlevel <= level2 { break; }
+            self.dag[var].value = None;
+            self.assignments.pop();
+        }
+        self.qhead = self.assignments.len();
+        self.dlevel = level2;
+
+        // add learned clause and set the uip literal
+        let idx = self.f.len();
+        if learned.len() > 1 {
+            self.watch[learned[0].unsigned_abs()].push(idx);
+            self.watch[learned[1].unsigned_abs()].push(idx);
+        }
+        self.f.push(learned.clone());
+        self.assign(learned[0], idx);
     }
 }

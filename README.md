@@ -8,4 +8,4 @@ Ensure cargo is installed and then use `cargo build` or `cargo run`. The binary 
 
 ## Extensions
 
-We implemented CDCL and 2 watched literals.
+We implemented CDCL (1-UIP clause learning with non-chronological backjumping) and 2 watched literals.
