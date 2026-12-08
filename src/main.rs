@@ -106,7 +106,7 @@ impl Solver {
                 self.dag[lit].value = Some(neg);
                 self.dag[lit].dlevel = self.dlevel;
                 self.dag[lit].clause = idx;
-                assignments.push(lit);
+                self.assignments.push(lit);
                 if !self.propagate(idx) {
                     println!("UNSAT");
                     return;
@@ -164,7 +164,7 @@ impl Solver {
                         self.dag[other].value = Some(self.f[clause][other_idx] > 0);
                         self.dag[other].dlevel = self.dlevel;
                         self.dag[other].clause = clause;
-                        self.assignments.push(other).
+                        self.assignments.push(other);
                     },
                     Some(false) => { // conflict
                         if !self.conflict(clause) { return false; }
@@ -178,23 +178,43 @@ impl Solver {
     }
 
     fn conflict(&mut self, clause: usize) -> bool {
-        false
+        if self.dlevel == 0 { return false; } // no decision to undo
+        let mut clause = self.f[clause].clone();
 
-        // Plan:
-        // if current decision level is 0, return false
-        // keep a working clause initialized to a copy of the conflict clause.
-        // while more than 1 literal with current decision level, find the most recently
-        // assigned literal (backtrack through assignments) and replace it with all the
-        // literals in its node's clause.
-        // when only one literal left with current decision level:
-        // simplify and append clause to formula.
-        // find 2nd highest decision level in clause and unset all DAG nodes with greater
-        // decision level.
-        // set the one remaining literal of current decision level, reset decision level to
-        // the 2nd highest, and propagate again 
-    }
+        let mut idx = self.assignments.len() - 1;
+        while clause.iter().filter(|&&x| self.dag[x.unsigned_abs() as usize].dlevel == self.dlevel).count() > 1 {
+            while !clause.contains(&(self.assignments[idx] as isize)) {
+                idx -= 1;
+            }
 
-    fn simplify(&mut Vec<isize>) {
-        // TODO: given a clause, remove complementary literals (e.g. 1 and -1) and duplicate literals
+            let lit = self.assignments[idx];
+            clause.swap_remove(clause.iter().position(|&x| x == lit as isize).unwrap());
+            clause.append(&mut self.f[self.dag[lit].clause]);
+            clause.dedup();
+        }
+
+        let mut i = 0;
+
+        while i < clause.len() {
+            if clause.contains(&(-1 * clause[i])) {
+                clause.swap_remove(clause.iter().position(|&x| x == -1 * clause[i]).unwrap());
+                clause.swap_remove(clause.iter().position(|&x| x == clause[i]).unwrap());
+            } else {
+                i += 1;
+            }
+        }
+
+        clause.sort_by(|a, b| self.dag[b.unsigned_abs() as usize].dlevel.cmp(&self.dag[a.unsigned_abs() as usize].dlevel));
+        self.f.push(clause.clone());
+        let level2 = self.dag[clause[1].unsigned_abs() as usize].dlevel;
+        for mut node in self.dag.iter_mut() {
+            if node.dlevel > level2 {
+                node.value = None;
+            }
+        }
+
+        self.dlevel = level2+1;
+        self.dag[clause[1].unsigned_abs() as usize].value = Some(clause[1] > 0);
+        self.propagate(clause[1].unsigned_abs())
     }
 }
